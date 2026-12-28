@@ -1,4 +1,4 @@
-# EXPERIMENT, not meant to be merged. See integration/stall_hunt.py.
+# EXPERIMENT, not meant to be merged. Repeats the VM tests to see if a VM still hangs.
 name: Stall hunt
 
 on:
@@ -29,18 +29,22 @@ jobs:
       - name: Set up the runner
         uses: ./tine/.github/actions/gh-runner-setup
 
-      - name: Let gdb attach to qemu
-        run: sudo sysctl -w kernel.yama.ptrace_scope=0
-
-      - name: Hunt
+      - name: Repeat the VM tests
         run: |
           test -w /dev/kvm
           mkdir -p hunt
-          { uname -a; lscpu; free -m; } > hunt/host.txt
-          image=$(bin/tine buck build --show-simple-output //integration:image | tail -1)
-          bin/tine buck run //integration:debug.box -- env PYTHONPATH=. \
-            python3 integration/stall_hunt.py "$image" hunt --hang-after 60 > hunt/consoles.txt
+          slow=0
+          for i in $(seq 15); do
+            # A hung VM can still recover before its test times out, so look at the time as well.
+            start=$SECONDS
+            bin/tine integration > "hunt/$i.txt" 2>&1 && status=pass || status=FAIL
+            took=$(grep -oE 'Ran [0-9]+ test\(s\) in [0-9]+' "hunt/$i.txt" | grep -oE '[0-9]+$' || echo 999)
+            echo "run $i: $status, tests took ${took}s, $((SECONDS - start))s with the build" | tee -a hunt/summary.txt
+            if [ "$status" = FAIL ] || [ "$took" -gt 100 ]; then slow=$((slow + 1)); fi
+          done
+          echo "$slow of 15 runs failed or were slow" | tee -a hunt/summary.txt
           cat hunt/summary.txt >> "$GITHUB_STEP_SUMMARY"
+          test "$slow" = 0
 
       - name: Upload what we found
         if: always()
