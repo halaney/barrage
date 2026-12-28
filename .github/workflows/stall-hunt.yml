@@ -1,0 +1,51 @@
+# EXPERIMENT, not meant to be merged. See integration/stall_hunt.py.
+name: Stall hunt
+
+on:
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  hunt:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      # git ls-remote https://github.com/actions/checkout v5
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          persist-credentials: false
+
+      - name: Check out the pinned tine
+        run: bin/tine help
+
+      - name: Set up the runner
+        uses: ./tine/.github/actions/gh-runner-setup
+
+      - name: Let gdb attach to qemu
+        run: sudo sysctl -w kernel.yama.ptrace_scope=0
+
+      - name: Hunt
+        run: |
+          test -w /dev/kvm
+          mkdir -p hunt
+          { uname -a; lscpu; free -m; } > hunt/host.txt
+          image=$(bin/tine buck build --show-simple-output //integration:image | tail -1)
+          bin/tine buck run //integration:debug.box -- env PYTHONPATH=. \
+            python3 integration/stall_hunt.py "$image" hunt --hang-after 60 > hunt/consoles.txt
+          cat hunt/summary.txt >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload what we found
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hunt-${{ matrix.runner }}
+          path: hunt
+          retention-days: 14
